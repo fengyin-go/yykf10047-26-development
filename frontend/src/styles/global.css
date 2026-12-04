@@ -251,3 +251,68 @@ h2 {
     max-height: 90dvh;
   }
 }
+
+/* 启用判定与班组回执 */
+.detail-panel {
+  margin: 16px 0;
+  padding: 16px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.detail-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.detail-lead {
+  font-size: 13px;
+  color: #344e40;
+  margin: 6px 0;
+}
+.detail-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #50665e;
+  margin-top: 10px;
+}
+.scope-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+.scope-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.scope-card.scope-ok {
+  border-left: 4px solid #3f8f5f;
+}
+.scope-card.scope-missing {
+  border-left: 4px solid #ab6e29;
+}
+.scope-name {
+  font-weight: 700;
+  margin-right: 8px;
+}
+.scope-state {
+  font-size: 12px;
+  color: #50665e;
+}
+.scope-evidence,
+.scope-reason,
+.scope-unused {
+  font-size: 12px;
+  color: #344e40;
+  margin: 6px 0 0;
+}
+.scope-unused li {
+  color: #8a4b08;
+}
+.current-row {
+  background: #f4f8f0;
+}

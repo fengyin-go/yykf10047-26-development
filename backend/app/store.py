@@ -32,18 +32,47 @@ class Store:
 
     @contextmanager
     def edit(self, module):
+        """改写单个模块；保留旧入口，内部统一走多模块事务。"""
+        with self.edit_many(module):
+            yield
+
+    @contextmanager
+    def edit_many(self, *modules):
+        """在一个写事务里原子改写多个模块。
+
+        启用判定、证据签收和班组委托会同时读写 method / validation /
+        enablement / commission。所有参与方都必须先进入同一个 BEGIN
+        IMMEDIATE，才能避免“启用与证据批准同时提交”时各自看到旧快照，
+        也避免中断重试把某一范围的证据算到另一个范围。
+        """
+        ordered = tuple(dict.fromkeys(modules))
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            records = self.read(db, module)
-            token = self.active.set((db, module, records))
+            records = {module: self.read(db, module) for module in ordered}
+            token = self.active.set((db, records))
             try:
-                yield
-                db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
-                )
+                yield records
+                for module, module_records in records.items():
+                    db.execute(
+                        "UPDATE modules SET records=? WHERE name=?",
+                        (json.dumps(module_records, ensure_ascii=False), module),
+                    )
             finally:
                 self.active.reset(token)
+
+    @contextmanager
+    def view(self, *modules):
+        """在一个只读事务里读取多个模块的一致快照。"""
+        ordered = tuple(dict.fromkeys(modules))
+        with closing(self.connect()) as db:
+            db.execute("BEGIN")
+            records = {module: self.read(db, module) for module in ordered}
+            token = self.active.set((db, records))
+            try:
+                yield records
+            finally:
+                self.active.reset(token)
+                db.rollback()
 
     @staticmethod
     def read(db, module):
@@ -55,11 +84,19 @@ class Store:
     def module_names(self):
         return sorted(SEED_ROWS)
 
+    MODULE_ORDER = ("method", "validation", "enablement", "commission")
+
+    def ordered_module_names(self):
+        """把启用判定相关模块排在一起，其余模块保持稳定顺序。"""
+        names = sorted(SEED_ROWS)
+        head = [name for name in self.MODULE_ORDER if name in names]
+        return head + [name for name in names if name not in head]
+
     def rows(self, module):
         active = self.active.get()
         if active:
-            db, current, records = active
-            return records if module == current else self.read(db, module)
+            db, records = active
+            return records[module] if module in records else self.read(db, module)
         with closing(self.connect()) as db:
             return self.read(db, module)
 
@@ -70,7 +107,7 @@ class Store:
         with closing(self.connect()) as db:
             modules = []
             for key, encoded in db.execute(
-                "SELECT name, records FROM modules ORDER BY name"
+                "SELECT name, records FROM modules"
             ):
                 rows = json.loads(encoded)
                 modules.append(
@@ -81,6 +118,9 @@ class Store:
                         abnormal=sum(bool(r.get("abnormal")) for r in rows),
                     )
                 )
+        order = {name: index for index, name in
+                 enumerate(self.ordered_module_names())}
+        modules.sort(key=lambda row: order.get(row["name"], len(order)))
         cards = [{"label": "业务模块", "value": len(modules)}]
         for field, label in [
             ("created", "记录总数"),

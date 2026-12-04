@@ -1,6 +1,14 @@
 import { request } from './client'
 import { moduleMeta } from '@/data/modules'
-import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import type {
+  ActionResult,
+  CommissionReceiptView,
+  EnablementSummaryView,
+  EntryRow,
+  MethodEnablementView,
+  OverviewResult,
+  PageResult,
+} from '@/data/types'
 
 export { moduleMeta }
 
@@ -38,10 +46,11 @@ export async function runAction(
   key: string,
   id: number,
   action: string,
+  remark?: string,
 ): Promise<ActionResult> {
   const response = await request(`/api/${key}/${id}/actions`, {
     method: 'POST',
-    body: JSON.stringify({ action }),
+    body: JSON.stringify(remark ? { action, remark } : { action }),
   })
   return await response.json()
 }
@@ -61,6 +70,24 @@ export async function downloadEntries(
   anchor.click()
   document.body.removeChild(anchor)
   URL.revokeObjectURL(url)
+}
+
+export async function loadMethodEnablement(id: number): Promise<MethodEnablementView> {
+  const response = await request(`/api/method/${id}/enablement`)
+  if (!response.ok) throw new Error('启用清单读取失败')
+  return await response.json()
+}
+
+export async function loadCommissionReceipt(id: number): Promise<CommissionReceiptView> {
+  const response = await request(`/api/commission/${id}/receipt`)
+  if (!response.ok) throw new Error('委托回执读取失败')
+  return await response.json()
+}
+
+export async function loadEnablementSummary(id: number): Promise<EnablementSummaryView> {
+  const response = await request(`/api/enablement/${id}/summary`)
+  if (!response.ok) throw new Error('启用单摘要读取失败')
+  return await response.json()
 }
 
 export async function loadOverview(): Promise<OverviewResult> {

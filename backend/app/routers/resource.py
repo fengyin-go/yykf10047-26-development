@@ -9,12 +9,13 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from app.schemas import ActionPayload, ActionResult, EntryPayload, PageResult
-from app.services import service_for
+from app.services import canonical_module, service_for
 
 router = APIRouter(prefix="/api", tags=["业务资源"])
 
 
 def require_service(module: str):
+    module = canonical_module(module)
     service = service_for(module)
     if service is None:
         raise HTTPException(status_code=404, detail=f"未知业务模块：{module}")
@@ -38,6 +39,10 @@ def list_entries(
     }
     items, total = service.list_entries(
         filters=filters, keyword=keyword, status=status, page=page, size=size)
+    item_fields = {*service.LIST_FIELDS, *service.extra_list_fields()}
+    items = [{key: value for key, value in item.items() if key in item_fields
+              or key in ("id", "status", "pending", "abnormal")}
+             for item in items]
     return PageResult(items=items, total=total, page=page, size=size)
 
 
@@ -79,7 +84,7 @@ def get_entry(module: str, entry_id: int) -> dict[str, Any]:
     entry = service.get_entry(entry_id)
     if entry is None:
         raise HTTPException(status_code=404, detail=f"{service.ENTITY} {entry_id} 不存在或已归档")
-    return entry
+    return service.detail_view(entry)
 
 
 @router.post("/{module}", response_model=ActionResult)
@@ -87,12 +92,14 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
     service = require_service(module)
     entry, missing = service.create_entry(payload.values)
     if missing:
-        return ActionResult(ok=False, message=f"缺少必填字段：{'、'.join(missing)}")
+        # 启用判定类模块即使缺必填字段，也要留下待补空态和缺项说明。
+        missing_fields = "、".join(missing)
+        return ActionResult(ok=False, message=f"缺少必填字段：{missing_fields}")
     return ActionResult(ok=True, message=f"{service.ENTITY}已登记", entry=entry)
 
 
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    entry, message = service.run_action(entry_id, payload.action.strip(), payload.remark)
     return ActionResult(ok=entry is not None, message=message, entry=entry)

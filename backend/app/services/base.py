@@ -9,6 +9,9 @@ from app.store import store
 class BaseModuleService:
     MODULE = ""
     ENTITY = ""
+    # 动作会连带改写其他模块时，在这里声明，run_action/create_entry 会开启
+    # 一个跨模块写事务，保证启用判定、证据签收和委托重判看到同一份快照。
+    MUTATES_MODULES: tuple[str, ...] = ()
     LIST_FIELDS: list[str] = []
     REQUIRED_FIELDS: list[str] = []
     STATUS_ORDER: list[str] = []
@@ -44,8 +47,11 @@ class BaseModuleService:
     def get_entry(self, entry_id: int) -> dict[str, Any] | None:
         return store.find(self.MODULE, entry_id)
 
+    def _transaction_modules(self) -> tuple[str, ...]:
+        return (self.MODULE, *self.MUTATES_MODULES)
+
     def create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
-        with store.edit(self.MODULE):
+        with store.edit_many(*self._transaction_modules()):
             return self._create_entry(values)
 
     def _create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
@@ -58,18 +64,28 @@ class BaseModuleService:
         rows = store.rows(self.MODULE)
         entry = {"id": max((int(row.get("id", 0)) for row in rows), default=0) + 1}
         entry.update({field: values.get(field) for field in self.LIST_FIELDS})
+        # 领域模块可能带有不在表格列里的证据字段（版本、覆盖范围、签收时间），
+        # 一并保留，避免登记时被静默丢弃。
+        for field, value in values.items():
+            if field not in entry and field not in ("id", "status", "pending", "abnormal"):
+                entry[field] = value
         entry["status"] = self.STATUS_ORDER[0]
         entry["pending"] = True
         entry["abnormal"] = False
         rows.append(entry)
         self.after_create(entry)
+        self.after_write()
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
-        with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+    def run_action(
+        self, entry_id: int, action: str, remark: str | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
+        with store.edit_many(*self._transaction_modules()):
+            return self._run_action(entry_id, action, remark)
 
-    def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def _run_action(
+        self, entry_id: int, action: str, remark: str | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
             return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
@@ -88,6 +104,7 @@ class BaseModuleService:
         entry["pending"] = target not in ("已确认", self.STATUS_ORDER[-1])
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
         self.after_action(entry, action)
+        self.after_write()
         return entry, f"{self.ENTITY}已{action}"
 
     def domain_snapshot(self) -> dict[str, Any]:
@@ -106,9 +123,29 @@ class BaseModuleService:
             "abnormal": sum(1 for row in rows if row.get("abnormal")),
         }
 
+    # ---- 视图扩展：详情和列表可以附带领域字段，默认不额外加工 ----
+    def detail_view(self, entry: dict[str, Any]) -> dict[str, Any]:
+        return entry
+
+    def extra_list_fields(self) -> tuple[str, ...]:
+        return ()
+
+    # ---- 跨模块的启用核验入口：默认不支持范围核验，由检测方法/方法验证覆盖 ----
+    def supports_scope(self, method: dict[str, Any], scope: str) -> tuple[bool, str]:
+        return False, "该模块没有可用的范围核验依据"
+
+    def method_for_code(self, code: str) -> dict[str, Any] | None:
+        return None
+
+    def sync_after_evidence(self, method: dict[str, Any], event: str = "证据变动") -> str:
+        return ""
 
     def after_create(self, entry):
         pass
 
     def after_action(self, entry, action):
+        pass
+
+    def after_write(self):
+        """本模块有写入后调用；需要跨模块同步的领域服务在此补动作。"""
         pass
